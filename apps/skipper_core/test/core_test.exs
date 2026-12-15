@@ -125,6 +125,44 @@ defmodule Skipper.CoreTest do
     end
   end
 
+  describe "resolver cache key" do
+    test "cache for another sheet or without a key is a miss" do
+      file =
+        Path.join(System.tmp_dir!(), "skipper-key-#{System.unique_integer([:positive])}.json")
+
+      on_exit(fn -> File.rm(file) end)
+      a = cfg(sheet_name: "A")
+      b = cfg(sheet_name: "B")
+      fail = fn -> {:error, "boom"} end
+
+      with_env(
+        %{"SKIPPER_CACHE_FILE" => file, "SKIPPER_CACHE_TTL" => "60", "SKIPPER_FAIL_OPEN" => nil},
+        fn ->
+          ExUnit.CaptureIO.capture_io(:stderr, fn ->
+            Resolver.initialize_with(
+              fn -> {:ok, [entry("x > y", date("2099-01-01"))]} end,
+              Skipper.Config.cache_key(a)
+            )
+
+            {:ok, same} = Resolver.initialize_with(fail, Skipper.Config.cache_key(a))
+            refute Resolver.enabled?(same, "x > y")
+
+            {:ok, miss} = Resolver.initialize_with(fail, Skipper.Config.cache_key(b))
+            assert Resolver.enabled?(miss, "x > y")
+
+            File.write!(
+              file,
+              ~s({"ts": 9999999999, "entries": {"x > y": "2099-01-01T00:00:00Z"}})
+            )
+
+            {:ok, old} = Resolver.initialize_with(fail, Skipper.Config.cache_key(a))
+            assert Resolver.enabled?(old, "x > y")
+          end)
+        end
+      )
+    end
+  end
+
   describe "resolver" do
     setup do
       file =

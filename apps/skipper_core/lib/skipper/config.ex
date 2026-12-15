@@ -34,6 +34,14 @@ defmodule Skipper.Config do
   ]
 
   @doc """
+  Identifies the data source (spreadsheet, sheet, reference sheets); the disk
+  cache is only used for a matching key.
+  """
+  @spec cache_key(t()) :: String.t()
+  def cache_key(%__MODULE__{} = c),
+    do: Jason.encode!([c.spreadsheet_id, c.sheet_name, c.reference_sheets])
+
+  @doc """
   Build a config from the environment: `SKIPPER_SPREADSHEET_ID`, credentials
   from `SKIPPER_CREDENTIALS_FILE` (wins) or `GOOGLE_CREDS_B64`, optional
   `SKIPPER_SHEET_NAME` and comma-separated `SKIPPER_REFERENCE_SHEETS`.
