@@ -268,6 +268,36 @@ defmodule Skipper.CoreTest do
       assert starts == [4, 3]
       assert hd(FakeApi.state(api).batches).deleteDimension.range.sheetId == 42
     end
+
+    test "skips an id another job added between the read and the write" do
+      api =
+        FakeApi.new([{"main", 1, [["testId"]]}], %{
+          2 => [["testId"], ["test/a.exs > t"]]
+        })
+
+      :ok = Writer.sync_with(api, cfg(), ["test/a.exs > t"])
+      assert FakeApi.state(api).appended == []
+    end
+
+    test "deletes by the row index of the fresh read" do
+      api =
+        FakeApi.new([{"main", 1, [["testId"], ["test/a.exs > gone"]]}], %{
+          # a row was inserted above "gone" in the meantime
+          2 => [["testId"], ["test/a.exs > kept"], ["test/a.exs > gone"]]
+        })
+
+      with_env(%{"SKIPPER_SYNC_ALLOW_DELETE" => "true"}, fn ->
+        :ok = Writer.sync_with(api, cfg(), ["test/a.exs > kept"])
+      end)
+
+      assert [%{deleteDimension: %{range: %{startIndex: 2}}}] = FakeApi.state(api).batches
+    end
+
+    test "reads once when up to date" do
+      api = FakeApi.new([{"main", 1, [["testId"], ["test/a.exs > t"]]}])
+      :ok = Writer.sync_with(api, cfg(), ["test/a.exs > t"])
+      assert FakeApi.state(api).reads == 1
+    end
   end
 
   test "report" do
