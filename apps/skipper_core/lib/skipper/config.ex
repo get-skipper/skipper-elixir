@@ -43,7 +43,7 @@ defmodule Skipper.Config do
 
   @doc """
   Build a config from the environment: `SKIPPER_SPREADSHEET_ID`, credentials
-  from `SKIPPER_CREDENTIALS_FILE` (wins) or `GOOGLE_CREDS_B64`, optional
+  from `SKIPPER_CREDENTIALS_FILE` (wins), `GOOGLE_CREDS_B64` or just `SKIPPER_ACCESS_TOKEN`, optional
   `SKIPPER_SHEET_NAME` and comma-separated `SKIPPER_REFERENCE_SHEETS`.
   Returns `nil` when Skipper is not configured.
   """
@@ -70,6 +70,8 @@ defmodule Skipper.Config do
     cond do
       file = env("SKIPPER_CREDENTIALS_FILE") -> {:file, file}
       b64 = env("GOOGLE_CREDS_B64") -> {:base64, b64}
+      # Keyless CI: the API client uses the token and never reads these credentials.
+      env("SKIPPER_ACCESS_TOKEN") -> {:base64, ""}
       true -> nil
     end
   end
