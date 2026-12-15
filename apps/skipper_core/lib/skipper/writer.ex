@@ -15,14 +15,42 @@ defmodule Skipper.Writer do
     end
   end
 
+  @doc """
+  The sheet is read once to decide whether anything must change and read again
+  right before writing, so appended ids and deleted row indexes come from fresh
+  data. Run sync from a single job: this narrows the race (another job
+  changing the sheet in between), it does not remove it.
+  """
   @spec sync_with(SheetsApi.api(), Skipper.Config.t(), [String.t()]) :: :ok | {:error, String.t()}
   def sync_with(api, config, discovered) do
     Log.log("syncing #{length(discovered)} discovered test IDs")
 
+    # First pass only decides whether there is anything to do.
+    with {:ok, first} <- plan(api, config, discovered, true) do
+      if first.delete_rows == [] and first.new_rows == [] do
+        :ok
+      else
+        # Another job may have changed the sheet since that read: re-read and recompute.
+        with {:ok, plan} <- plan(api, config, discovered, false),
+             :ok <- delete_rows(api, config, plan) do
+          append_rows(api, config, plan)
+        end
+      end
+    end
+  end
+
+  # Reads the primary sheet and works out which rows to delete (0-based sheet
+  # indexes) and which rows to append.
+  defp plan(api, config, discovered, announce?) do
     with {:ok, %{primary: primary}} <- Client.fetch_all(api, config),
-         {:ok, id_idx} <- id_index(primary, config),
-         :ok <- delete_stale(api, config, primary, discovered) do
-      append_new(api, config, primary, id_idx, discovered)
+         {:ok, id_idx} <- id_index(primary, config) do
+      {:ok,
+       %{
+         sheet_id: primary.sheet_id,
+         sheet_name: primary.sheet_name,
+         delete_rows: stale_rows(primary, discovered, announce?),
+         new_rows: new_rows(primary, id_idx, discovered)
+       }}
     end
   end
 
@@ -37,7 +65,7 @@ defmodule Skipper.Writer do
     end
   end
 
-  defp delete_stale(api, config, primary, discovered) do
+  defp stale_rows(primary, discovered, announce?) do
     discovered_set = MapSet.new(discovered, &TestId.normalize/1)
 
     owned_files =
@@ -59,35 +87,38 @@ defmodule Skipper.Writer do
 
     cond do
       rows == [] ->
-        :ok
+        []
 
-      not allow? ->
-        Log.warn(
-          "#{length(rows)} orphaned row(s) found but not deleted. " <>
-            "Set SKIPPER_SYNC_ALLOW_DELETE=true to prune them."
-        )
-
-        :ok
+      allow? ->
+        rows
 
       true ->
-        requests =
-          for r <- Enum.sort(rows, :desc) do
-            %{
-              deleteDimension: %{
-                range: %{
-                  sheetId: primary.sheet_id,
-                  dimension: "ROWS",
-                  startIndex: r,
-                  endIndex: r + 1
-                }
-              }
-            }
-          end
-
-        with {:ok, _} <- SheetsApi.batch_update(api, config.spreadsheet_id, requests) do
-          Log.log("deleted #{length(rows)} rows from spreadsheet")
-          :ok
+        if announce? do
+          Log.warn(
+            "#{length(rows)} orphaned row(s) found but not deleted. " <>
+              "Set SKIPPER_SYNC_ALLOW_DELETE=true to prune them."
+          )
         end
+
+        []
+    end
+  end
+
+  defp delete_rows(_api, _config, %{delete_rows: []}), do: :ok
+
+  defp delete_rows(api, config, %{delete_rows: rows, sheet_id: sheet_id}) do
+    requests =
+      for r <- Enum.sort(rows, :desc) do
+        %{
+          deleteDimension: %{
+            range: %{sheetId: sheet_id, dimension: "ROWS", startIndex: r, endIndex: r + 1}
+          }
+        }
+      end
+
+    with {:ok, _} <- SheetsApi.batch_update(api, config.spreadsheet_id, requests) do
+      Log.log("deleted #{length(rows)} rows from spreadsheet")
+      :ok
     end
   end
 
@@ -106,7 +137,7 @@ defmodule Skipper.Writer do
     end
   end
 
-  defp append_new(api, config, primary, id_idx, discovered) do
+  defp new_rows(primary, id_idx, discovered) do
     existing = MapSet.new(primary.entries, &TestId.normalize(&1.test_id))
 
     {rows, _} =
@@ -121,16 +152,15 @@ defmodule Skipper.Writer do
         end
       end)
 
-    case Enum.reverse(rows) do
-      [] ->
-        :ok
+    Enum.reverse(rows)
+  end
 
-      rows ->
-        with {:ok, _} <-
-               SheetsApi.append_values(api, config.spreadsheet_id, primary.sheet_name, rows) do
-          Log.log("appended #{length(rows)} new test IDs to spreadsheet")
-          :ok
-        end
+  defp append_rows(_api, _config, %{new_rows: []}), do: :ok
+
+  defp append_rows(api, config, %{new_rows: rows, sheet_name: sheet_name}) do
+    with {:ok, _} <- SheetsApi.append_values(api, config.spreadsheet_id, sheet_name, rows) do
+      Log.log("appended #{length(rows)} new test IDs to spreadsheet")
+      :ok
     end
   end
 end

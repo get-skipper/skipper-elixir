@@ -2,9 +2,15 @@ defmodule Skipper.FakeApi do
   @moduledoc false
   @behaviour Skipper.SheetsApi
   # client: an Agent pid holding %{sheets: [{title, id, values}], appended: [], batches: []}
+  # `script` maps a read number (1-based, counting get_values calls) to the values the
+  # sheet has from then on, simulating another job changing it between reads.
 
-  def new(sheets) do
-    {:ok, pid} = Agent.start_link(fn -> %{sheets: sheets, appended: [], batches: []} end)
+  def new(sheets, script \\ %{}) do
+    {:ok, pid} =
+      Agent.start_link(fn ->
+        %{sheets: sheets, appended: [], batches: [], reads: 0, script: script}
+      end)
+
     {__MODULE__, pid}
   end
 
@@ -23,7 +29,20 @@ defmodule Skipper.FakeApi do
 
   @impl true
   def get_values(pid, _id, range) do
-    case Enum.find(Agent.get(pid, & &1.sheets), fn {t, _, _} -> t == range end) do
+    sheets =
+      Agent.get_and_update(pid, fn st ->
+        n = st.reads + 1
+
+        sheets =
+          case st.script do
+            %{^n => values} -> for {t, id, _} <- st.sheets, do: {t, id, values}
+            _ -> st.sheets
+          end
+
+        {sheets, %{st | reads: n, sheets: sheets}}
+      end)
+
+    case Enum.find(sheets, fn {t, _, _} -> t == range end) do
       {_, _, values} -> {:ok, %{"values" => values}}
       nil -> {:error, "no sheet #{range}"}
     end

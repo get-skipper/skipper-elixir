@@ -181,7 +181,7 @@ Disabled examples are reported as **pending** with the Skipper reason.
 In sync mode, every test **defined** in the compiled test files is added to the spreadsheet
 (including ones excluded by tags); existing rows are never modified. Deletion of orphaned rows
 requires `SKIPPER_SYNC_ALLOW_DELETE=true`. A failing sync makes the run exit non-zero.
-Run sync without `--partitions`.
+Run sync without `--partitions`, and from a single job: parallel jobs (matrix shards) can still race on the sheet, although Skipper re-reads it right before writing.
 
 At the end of every run Skipper writes a quarantine report to `skipper-report.json` and to
 `$GITHUB_STEP_SUMMARY` (or stdout).
