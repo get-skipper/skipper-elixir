@@ -15,12 +15,15 @@ defmodule Skipper.Resolver do
   @doc "Fetch the spreadsheet once. See `initialize_with/1` for the fallback rules."
   @spec initialize(Skipper.Config.t()) :: {:ok, t()} | {:error, String.t()}
   def initialize(config) do
-    initialize_with(fn ->
-      with {:ok, api} <- Skipper.SheetsApi.HTTP.new(config.credentials),
-           {:ok, %{entries: entries}} <- Client.fetch_all(api, config) do
-        {:ok, entries}
-      end
-    end)
+    initialize_with(
+      fn ->
+        with {:ok, api} <- Skipper.SheetsApi.HTTP.new(config.credentials),
+             {:ok, %{entries: entries}} <- Client.fetch_all(api, config) do
+          {:ok, entries}
+        end
+      end,
+      Skipper.Config.cache_key(config)
+    )
   end
 
   @doc """
@@ -28,10 +31,13 @@ defmodule Skipper.Resolver do
   the disk cache (`SKIPPER_CACHE_FILE`, default `.skipper-cache.json`) when
   younger than `SKIPPER_CACHE_TTL` seconds (default 300, `0` disables it);
   else, with `SKIPPER_FAIL_OPEN` (default true), run every test; else error.
+
+  The disk cache is written and read under `key` (see `Skipper.Config.cache_key/1`):
+  a cache for another spreadsheet/sheet, or an old file without a key, is ignored.
   """
-  @spec initialize_with((-> {:ok, [Client.entry()]} | {:error, String.t()})) ::
+  @spec initialize_with((-> {:ok, [Client.entry()]} | {:error, String.t()}), String.t()) ::
           {:ok, t()} | {:error, String.t()}
-  def initialize_with(fetch) do
+  def initialize_with(fetch, key \\ "") do
     Log.log("initializing resolver")
     cache_file = env("SKIPPER_CACHE_FILE") || @default_cache_file
 
@@ -55,11 +61,11 @@ defmodule Skipper.Resolver do
       {:ok, entries} ->
         cache = Map.new(entries, &{TestId.normalize(&1.test_id), &1.disabled_until})
         Log.log("loaded #{map_size(cache)} test entries from spreadsheet")
-        if ttl > 0, do: write_disk_cache(cache_file, cache)
+        if ttl > 0, do: write_disk_cache(cache_file, cache, key)
         {:ok, %__MODULE__{cache: cache}}
 
       {:error, reason} ->
-        cached = if ttl > 0, do: read_disk_cache(cache_file, ttl)
+        cached = if ttl > 0, do: read_disk_cache(cache_file, ttl, key)
 
         cond do
           cached ->
@@ -109,9 +115,11 @@ defmodule Skipper.Resolver do
     end
   end
 
-  defp write_disk_cache(path, cache) do
+  defp write_disk_cache(path, cache, key) do
     entries = Map.new(cache, fn {k, v} -> {k, v && DateTime.to_iso8601(v)} end)
-    payload = Jason.encode!(%{ts: System.os_time(:millisecond) / 1000, entries: entries})
+
+    payload =
+      Jason.encode!(%{key: key, ts: System.os_time(:millisecond) / 1000, entries: entries})
 
     case File.write(path, payload) do
       :ok ->
@@ -122,10 +130,12 @@ defmodule Skipper.Resolver do
     end
   end
 
-  defp read_disk_cache(path, ttl) do
+  defp read_disk_cache(path, ttl, key) do
     with {:ok, data} <- File.read(path),
-         {:ok, %{"ts" => ts, "entries" => entries}} when is_number(ts) and is_map(entries) <-
-           Jason.decode(data),
+         {:ok, %{"ts" => ts, "entries" => entries} = disk}
+         when is_number(ts) and is_map(entries) <- Jason.decode(data),
+         # Files without a key (older versions) or with another key are a miss.
+         true <- Map.get(disk, "key") == key,
          age = System.os_time(:millisecond) / 1000 - ts,
          true <- age <= ttl do
       {age, Map.new(entries, fn {k, v} -> {k, parse_dt(v)} end)}
