@@ -44,10 +44,20 @@ defmodule Skipper.SheetsApi.HTTP do
 
   Option `:writable` (default: `SKIPPER_MODE=sync`) selects the write scope;
   read-only runs only need a Viewer share and request `spreadsheets.readonly`.
+
+  `SKIPPER_ACCESS_TOKEN` (e.g. from GitHub OIDC + Workload Identity Federation) replaces the
+  service-account key: it is used as-is, carries its own scope, and `credentials` is not read.
   """
   @spec new(Skipper.Config.credentials(), keyword()) ::
           {:ok, Skipper.SheetsApi.api()} | {:error, String.t()}
   def new(credentials, opts \\ []) do
+    case System.get_env("SKIPPER_ACCESS_TOKEN") do
+      token when token not in [nil, ""] -> {:ok, {__MODULE__, %{token: token}}}
+      _ -> new_with_key(credentials, opts)
+    end
+  end
+
+  defp new_with_key(credentials, opts) do
     writable = Keyword.get_lazy(opts, :writable, &Skipper.sync_mode?/0)
 
     with {:ok, sa} <- Skipper.Config.service_account(credentials),

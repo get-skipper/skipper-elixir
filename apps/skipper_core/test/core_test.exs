@@ -345,6 +345,27 @@ defmodule Skipper.CoreTest do
     with_env(%{"SKIPPER_SPREADSHEET_ID" => nil}, fn -> assert Config.from_env() == nil end)
   end
 
+  test "SKIPPER_ACCESS_TOKEN replaces the service-account key" do
+    keyless = %{
+      "SKIPPER_SPREADSHEET_ID" => "sid",
+      "SKIPPER_CREDENTIALS_FILE" => nil,
+      "GOOGLE_CREDS_B64" => nil,
+      "SKIPPER_ACCESS_TOKEN" => "tok"
+    }
+
+    with_env(keyless, fn ->
+      assert %Config{credentials: {:base64, ""}} = Config.from_env()
+
+      assert {:ok, {Skipper.SheetsApi.HTTP, %{token: "tok"}}} =
+               Skipper.SheetsApi.HTTP.new({:base64, ""})
+    end)
+
+    with_env(%{keyless | "SKIPPER_ACCESS_TOKEN" => nil}, fn ->
+      assert Config.from_env() == nil
+      assert {:error, _} = Skipper.SheetsApi.HTTP.new({:base64, ""})
+    end)
+  end
+
   test "sheets scope is readonly unless writable" do
     assert Skipper.SheetsApi.HTTP.scope(false) ==
              "https://www.googleapis.com/auth/spreadsheets.readonly"

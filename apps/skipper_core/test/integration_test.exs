@@ -1,6 +1,6 @@
 defmodule Skipper.IntegrationTest do
   # Talks to the real shared spreadsheet. Skipped without credentials:
-  # set GOOGLE_CREDS_B64 or put service-account-skipper-bot.json at the repo root.
+  # set GOOGLE_CREDS_B64 (or SKIPPER_ACCESS_TOKEN) or put service-account-skipper-bot.json at the repo root.
   use ExUnit.Case
 
   @spreadsheet_id "1Nbjfhklw11uVbi6OCOSeCJI_PThJYzQLlZQbThb4Zvs"
@@ -9,6 +9,8 @@ defmodule Skipper.IntegrationTest do
   creds =
     cond do
       (b64 = System.get_env("GOOGLE_CREDS_B64")) not in [nil, ""] -> {:base64, b64}
+      # Keyless CI: SKIPPER_ACCESS_TOKEN replaces the key, credentials are never read.
+      System.get_env("SKIPPER_ACCESS_TOKEN") not in [nil, ""] -> {:base64, ""}
       File.exists?(@key_file) -> {:file, @key_file}
       true -> nil
     end
