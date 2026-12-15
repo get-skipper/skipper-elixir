@@ -344,4 +344,11 @@ defmodule Skipper.CoreTest do
 
     with_env(%{"SKIPPER_SPREADSHEET_ID" => nil}, fn -> assert Config.from_env() == nil end)
   end
+
+  test "sheets scope is readonly unless writable" do
+    assert Skipper.SheetsApi.HTTP.scope(false) ==
+             "https://www.googleapis.com/auth/spreadsheets.readonly"
+
+    assert Skipper.SheetsApi.HTTP.scope(true) == "https://www.googleapis.com/auth/spreadsheets"
+  end
 end
