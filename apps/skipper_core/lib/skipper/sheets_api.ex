@@ -29,15 +29,29 @@ defmodule Skipper.SheetsApi.HTTP do
   @behaviour Skipper.SheetsApi
 
   @scope "https://www.googleapis.com/auth/spreadsheets"
+  @scope_readonly "https://www.googleapis.com/auth/spreadsheets.readonly"
   @default_token_uri "https://oauth2.googleapis.com/token"
   @base "https://sheets.googleapis.com/v4/spreadsheets"
   @timeout 30_000
 
-  @doc "Authenticate and return an API handle `{__MODULE__, client}`."
-  @spec new(Skipper.Config.credentials()) :: {:ok, Skipper.SheetsApi.api()} | {:error, String.t()}
-  def new(credentials) do
+  @doc "The OAuth scope for a handle: the write scope only when `writable` is true."
+  @spec scope(boolean()) :: String.t()
+  def scope(true), do: @scope
+  def scope(false), do: @scope_readonly
+
+  @doc """
+  Authenticate and return an API handle `{__MODULE__, client}`.
+
+  Option `:writable` (default: `SKIPPER_MODE=sync`) selects the write scope;
+  read-only runs only need a Viewer share and request `spreadsheets.readonly`.
+  """
+  @spec new(Skipper.Config.credentials(), keyword()) ::
+          {:ok, Skipper.SheetsApi.api()} | {:error, String.t()}
+  def new(credentials, opts \\ []) do
+    writable = Keyword.get_lazy(opts, :writable, &Skipper.sync_mode?/0)
+
     with {:ok, sa} <- Skipper.Config.service_account(credentials),
-         {:ok, token} <- access_token(sa) do
+         {:ok, token} <- access_token(sa, scope(writable)) do
       {:ok, {__MODULE__, %{token: token}}}
     end
   end
@@ -59,7 +73,7 @@ defmodule Skipper.SheetsApi.HTTP do
   def batch_update(%{token: t}, id, requests),
     do: request(:post, "#{@base}/#{enc(id)}:batchUpdate", t, %{requests: requests})
 
-  defp access_token(sa) do
+  defp access_token(sa, scope) do
     email = sa["client_email"]
     pem = sa["private_key"]
 
@@ -77,7 +91,7 @@ defmodule Skipper.SheetsApi.HTTP do
 
       claims = %{
         "iss" => email,
-        "scope" => @scope,
+        "scope" => scope,
         "aud" => token_uri,
         "iat" => now,
         "exp" => now + 3600

@@ -10,7 +10,7 @@ defmodule Skipper.Writer do
 
   @spec sync(Skipper.Config.t(), [String.t()]) :: :ok | {:error, String.t()}
   def sync(config, discovered) do
-    with {:ok, api} <- SheetsApi.HTTP.new(config.credentials) do
+    with {:ok, api} <- SheetsApi.HTTP.new(config.credentials, writable: true) do
       sync_with(api, config, discovered)
     end
   end
