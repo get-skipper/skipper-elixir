@@ -102,10 +102,26 @@ defmodule Skipper.CoreTest do
       assert msg =~ ~s(column "id" not found)
     end
 
-    test "invalid date fails the fetch" do
-      api = FakeApi.new([{"s", 1, [["testId", "disabledUntil"], ["x > y", "soon"]]}])
-      assert {:error, msg} = Client.fetch_all(api, cfg())
-      assert msg =~ "row 2"
+    test "invalid date keeps the row enabled and valid rows apply" do
+      api =
+        FakeApi.new([
+          {"s", 1,
+           [
+             ["testId", "disabledUntil"],
+             ["x > bad", "soon"],
+             ["x > good", "2099-01-01"]
+           ]}
+        ])
+
+      stderr =
+        ExUnit.CaptureIO.capture_io(:stderr, fn ->
+          assert {:ok, %{entries: [bad, good]}} = Client.fetch_all(api, cfg())
+          assert bad.disabled_until == nil
+          assert good.disabled_until == date("2099-01-01")
+        end)
+
+      assert stderr =~ "row 2"
+      assert stderr =~ ~s(sheet "s")
     end
   end
 

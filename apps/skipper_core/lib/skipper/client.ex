@@ -73,39 +73,41 @@ defmodule Skipper.Client do
         until_idx = idx.(config.disabled_until_column)
         notes_idx = idx.("notes")
 
-        rows
-        |> Enum.with_index(1)
-        |> Enum.reduce_while({:ok, []}, fn {row, i}, {:ok, acc} ->
-          row = Enum.map(row, &cell/1)
-          test_id = row |> Enum.at(id_idx, "") |> String.trim()
+        entries =
+          rows
+          |> Enum.with_index(1)
+          |> Enum.flat_map(fn {row, i} ->
+            row = Enum.map(row, &cell/1)
+            test_id = row |> Enum.at(id_idx, "") |> String.trim()
 
-          cond do
-            test_id == "" ->
-              {:cont, {:ok, acc}}
-
-            true ->
+            if test_id == "" do
+              []
+            else
               raw = if until_idx, do: Enum.at(row, until_idx, ""), else: ""
+              notes = if notes_idx, do: Enum.at(row, notes_idx, ""), else: ""
+              until = until_or_warn(raw, i + 1, name, test_id)
+              [%{test_id: test_id, disabled_until: until, notes: notes, row: i}]
+            end
+          end)
 
-              case parse_disabled_until(raw, i + 1) do
-                {:ok, until} ->
-                  notes = if notes_idx, do: Enum.at(row, notes_idx, ""), else: ""
-                  entry = %{test_id: test_id, disabled_until: until, notes: notes, row: i}
-                  {:cont, {:ok, [entry | acc]}}
+        Log.log("fetched #{length(entries)} entries from sheet #{inspect(name)}")
+        {:ok, %{sheet_name: name, sheet_id: sheet_id, header: header, entries: entries}}
+    end
+  end
 
-                error ->
-                  {:halt, error}
-              end
-          end
-        end)
-        |> case do
-          {:ok, entries} ->
-            entries = Enum.reverse(entries)
-            Log.log("fetched #{length(entries)} entries from sheet #{inspect(name)}")
-            {:ok, %{sheet_name: name, sheet_id: sheet_id, header: header, entries: entries}}
+  # A malformed cell must not poison the whole load: keep the row as enabled
+  # (so sync does not re-add it) and warn loudly.
+  defp until_or_warn(raw, row, sheet, test_id) do
+    case parse_disabled_until(raw, row) do
+      {:ok, until} ->
+        until
 
-          error ->
-            error
-        end
+      {:error, reason} ->
+        Log.alert(
+          "sheet #{inspect(sheet)}: #{reason} The test #{inspect(test_id)} is not quarantined."
+        )
+
+        nil
     end
   end
 
