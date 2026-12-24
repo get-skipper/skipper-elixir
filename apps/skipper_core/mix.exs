@@ -1,7 +1,7 @@
 defmodule Skipper.Core.MixProject do
   use Mix.Project
 
-  @version "1.3.1"
+  @version "1.4.0"
   @source "https://github.com/get-skipper/skipper-elixir"
 
   def project do

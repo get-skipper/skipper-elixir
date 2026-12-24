@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.4.0] – 2026-12-24
+
 ### Fixed
 
 - Sync no longer appends to the primary sheet a test ID that is already listed in a reference sheet.
@@ -76,6 +78,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `skipper_espec`: `Skipper.ESpec.start/1` and `use Skipper.ESpec` — disabled
   examples are reported as pending.
 
-[Unreleased]: https://github.com/get-skipper/skipper-elixir/compare/v1.1.0...HEAD
+[Unreleased]: https://github.com/get-skipper/skipper-elixir/compare/v1.4.0...HEAD
+[1.4.0]: https://github.com/get-skipper/skipper-elixir/compare/v1.3.1...v1.4.0
 [1.1.0]: https://github.com/get-skipper/skipper-elixir/compare/v1.0.0...v1.1.0
 [1.0.0]: https://github.com/get-skipper/skipper-elixir/releases/tag/v1.0.0
