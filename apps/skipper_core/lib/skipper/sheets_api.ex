@@ -33,6 +33,8 @@ defmodule Skipper.SheetsApi.HTTP do
   @default_token_uri "https://oauth2.googleapis.com/token"
   @base "https://sheets.googleapis.com/v4/spreadsheets"
   @timeout 30_000
+  @attempts 4
+  @retry_statuses [429, 500, 502, 503, 504]
 
   @doc "The OAuth scope for a handle: the write scope only when `writable` is true."
   @spec scope(boolean()) :: String.t()
@@ -157,9 +159,13 @@ defmodule Skipper.SheetsApi.HTTP do
         {type, data} -> {String.to_charlist(url), headers, type, data}
       end
 
-    case :httpc.request(method, req, [ssl: ssl, timeout: @timeout, connect_timeout: @timeout],
-           body_format: :binary
-         ) do
+    send = fn ->
+      :httpc.request(method, req, [ssl: ssl, timeout: @timeout, connect_timeout: @timeout],
+        body_format: :binary
+      )
+    end
+
+    case with_retry(method, send) do
       {:ok, {{_, status, _}, _, resp}} when status in 200..299 ->
         case Jason.decode(resp) do
           {:ok, decoded} -> {:ok, decoded}
@@ -171,6 +177,40 @@ defmodule Skipper.SheetsApi.HTTP do
 
       {:error, reason} ->
         {:error, "request to #{url} failed: #{inspect(reason)}"}
+    end
+  end
+
+  # Only reads are retried: repeating an append or a row deletion could corrupt the sheet.
+  @doc false
+  def with_retry(method, send, sleep \\ &Process.sleep/1, retry \\ 0) do
+    case send.() do
+      {:ok, {{_, status, _}, headers, _}}
+      when method == :get and status in @retry_statuses and retry < @attempts - 1 ->
+        delay = retry_delay(retry, :proplists.get_value(~c"retry-after", headers, ~c""))
+
+        Skipper.Log.log(
+          "Sheets API returned #{status}; retry #{retry + 1}/#{@attempts - 1} in #{delay}ms"
+        )
+
+        sleep.(delay)
+        with_retry(method, send, sleep, retry + 1)
+
+      result ->
+        result
+    end
+  end
+
+  # Milliseconds before retry number `retry` (from 0): Retry-After, else 0.5s, 1s, 2s plus jitter.
+  @doc false
+  def retry_delay(retry, retry_after) do
+    # shortcut: only the delta-seconds form of Retry-After; the date form falls back to backoff.
+    case Integer.parse(to_string(retry_after)) do
+      {seconds, ""} when seconds > 0 ->
+        min(seconds, 60) * 1000
+
+      _ ->
+        base = 500 * Integer.pow(2, retry)
+        base + :rand.uniform(base) - 1
     end
   end
 
