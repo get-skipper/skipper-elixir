@@ -7,6 +7,7 @@ defmodule Skipper.Client do
           test_id: String.t(),
           disabled_until: DateTime.t() | nil,
           notes: String.t(),
+          details: %{optional(String.t()) => String.t()},
           row: non_neg_integer()
         }
   @type sheet :: %{
@@ -73,6 +74,16 @@ defmodule Skipper.Client do
         until_idx = idx.(config.disabled_until_column)
         notes_idx = idx.("notes")
 
+        # Optional columns that describe a quarantine, shown in the report.
+        detail_idx =
+          for {field, column} <- [
+                {"owner", config.owner_column},
+                {"issue", config.issue_column},
+                {"reason", config.reason_column}
+              ],
+              i = idx.(column),
+              do: {field, i}
+
         entries =
           rows
           |> Enum.with_index(1)
@@ -86,7 +97,15 @@ defmodule Skipper.Client do
               raw = if until_idx, do: Enum.at(row, until_idx, ""), else: ""
               notes = if notes_idx, do: Enum.at(row, notes_idx, ""), else: ""
               until = until_or_warn(raw, i + 1, name, test_id)
-              [%{test_id: test_id, disabled_until: until, notes: notes, row: i}]
+
+              details =
+                for {field, j} <- detail_idx,
+                    value = row |> Enum.at(j, "") |> String.trim(),
+                    value != "",
+                    into: %{},
+                    do: {field, value}
+
+              [%{test_id: test_id, disabled_until: until, notes: notes, details: details, row: i}]
             end
           end)
 
@@ -158,7 +177,13 @@ defmodule Skipper.Client do
         case by_id do
           %{^nid => cur} ->
             if later?(e.disabled_until, cur.disabled_until),
-              do: {order, Map.put(by_id, nid, %{cur | disabled_until: e.disabled_until})},
+              do:
+                {order,
+                 Map.put(
+                   by_id,
+                   nid,
+                   Map.merge(cur, Map.take(e, [:disabled_until, :details]))
+                 )},
               else: {order, by_id}
 
           _ ->

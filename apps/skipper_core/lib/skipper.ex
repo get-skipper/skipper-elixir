@@ -111,7 +111,10 @@ defmodule Skipper do
           id not in suppressed and until != nil and DateTime.compare(until, now) != :gt
         end)
 
-      Report.emit(Report.build(r.cache, suppressed, re_enabled))
+      report =
+        Report.build(r.cache, suppressed, re_enabled, source: r.source, details: r.details)
+
+      Report.emit(report)
       config = state.config
 
       if sync_mode?() and config do

@@ -18,7 +18,10 @@ defmodule Skipper.Config do
           sheet_name: String.t() | nil,
           reference_sheets: [String.t()],
           test_id_column: String.t(),
-          disabled_until_column: String.t()
+          disabled_until_column: String.t(),
+          owner_column: String.t(),
+          issue_column: String.t(),
+          reason_column: String.t()
         }
 
   # Never print key material.
@@ -30,7 +33,10 @@ defmodule Skipper.Config do
     sheet_name: nil,
     reference_sheets: [],
     test_id_column: "testId",
-    disabled_until_column: "disabledUntil"
+    disabled_until_column: "disabledUntil",
+    owner_column: "owner",
+    issue_column: "issue",
+    reason_column: "reason"
   ]
 
   @doc """

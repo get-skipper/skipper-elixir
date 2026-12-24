@@ -4,13 +4,17 @@ defmodule Skipper.Resolver do
   (opt-out model); a test with a future `disabledUntil` is skipped.
   """
 
-  alias Skipper.{Client, Log, TestId}
+  alias Skipper.{Client, Log, QuarantinePolicy, TestId}
 
   @default_cache_file ".skipper-cache.json"
   @default_ttl 300
 
-  @type t :: %__MODULE__{cache: %{String.t() => DateTime.t() | nil}}
-  defstruct cache: %{}
+  @type t :: %__MODULE__{
+          cache: %{String.t() => DateTime.t() | nil},
+          details: %{String.t() => %{String.t() => String.t()}},
+          source: String.t() | nil
+        }
+  defstruct cache: %{}, details: %{}, source: nil
 
   @doc "Fetch the spreadsheet once. See `initialize_with/1` for the fallback rules."
   @spec initialize(Skipper.Config.t()) :: {:ok, t()} | {:error, String.t()}
@@ -57,29 +61,43 @@ defmodule Skipper.Resolver do
         e -> {:error, Exception.message(e)}
       end
 
-    case result do
-      {:ok, entries} ->
-        cache = Map.new(entries, &{TestId.normalize(&1.test_id), &1.disabled_until})
-        Log.log("loaded #{map_size(cache)} test entries from spreadsheet")
-        if ttl > 0, do: write_disk_cache(cache_file, cache, key)
-        {:ok, %__MODULE__{cache: cache}}
+    loaded =
+      case result do
+        {:ok, entries} ->
+          cache = Map.new(entries, &{TestId.normalize(&1.test_id), &1.disabled_until})
 
-      {:error, reason} ->
-        cached = if ttl > 0, do: read_disk_cache(cache_file, ttl, key)
+          details =
+            for e <- entries, d = e[:details], d not in [nil, %{}], into: %{} do
+              {TestId.normalize(e.test_id), d}
+            end
 
-        cond do
-          cached ->
-            {age, cache} = cached
-            Log.warn("API failed (#{reason}), using cache (#{round(age)}s old)")
-            {:ok, %__MODULE__{cache: cache}}
+          resolver = %__MODULE__{cache: cache, details: details, source: "api"}
+          Log.log("loaded #{map_size(cache)} test entries from spreadsheet")
+          if ttl > 0, do: write_disk_cache(cache_file, resolver, key)
+          {:ok, resolver}
 
-          fail_open ->
-            Log.warn("API failed (#{reason}), no valid cache — running all tests (fail-open)")
-            {:ok, %__MODULE__{}}
+        {:error, reason} ->
+          cached = if ttl > 0, do: read_disk_cache(cache_file, ttl, key)
 
-          true ->
-            {:error, reason}
-        end
+          cond do
+            cached ->
+              {age, resolver} = cached
+              Log.warn("API failed (#{reason}), using cache (#{round(age)}s old)")
+              {:ok, resolver}
+
+            fail_open ->
+              Log.warn("API failed (#{reason}), no valid cache — running all tests (fail-open)")
+              {:ok, %__MODULE__{source: "fail-open"}}
+
+            true ->
+              {:error, reason}
+          end
+      end
+
+    # After the fallbacks: a policy failure must not turn into one of them.
+    with {:ok, resolver} <- loaded,
+         :ok <- QuarantinePolicy.check_max_quarantine(resolver.cache) do
+      {:ok, resolver}
     end
   end
 
@@ -115,11 +133,16 @@ defmodule Skipper.Resolver do
     end
   end
 
-  defp write_disk_cache(path, cache, key) do
+  defp write_disk_cache(path, %{cache: cache, details: details}, key) do
     entries = Map.new(cache, fn {k, v} -> {k, v && DateTime.to_iso8601(v)} end)
 
     payload =
-      Jason.encode!(%{key: key, ts: System.os_time(:millisecond) / 1000, entries: entries})
+      Jason.encode!(%{
+        key: key,
+        ts: System.os_time(:millisecond) / 1000,
+        entries: entries,
+        details: details
+      })
 
     case File.write(path, payload) do
       :ok ->
@@ -138,7 +161,8 @@ defmodule Skipper.Resolver do
          true <- Map.get(disk, "key") == key,
          age = System.os_time(:millisecond) / 1000 - ts,
          true <- age <= ttl do
-      {age, Map.new(entries, fn {k, v} -> {k, parse_dt(v)} end)}
+      cache = Map.new(entries, fn {k, v} -> {k, parse_dt(v)} end)
+      {age, %__MODULE__{cache: cache, details: Map.get(disk, "details", %{}), source: "cache"}}
     else
       _ -> nil
     end
