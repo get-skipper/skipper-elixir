@@ -42,14 +42,14 @@ defmodule Skipper.Writer do
   # Reads the primary sheet and works out which rows to delete (0-based sheet
   # indexes) and which rows to append.
   defp plan(api, config, discovered, announce?) do
-    with {:ok, %{primary: primary}} <- Client.fetch_all(api, config),
+    with {:ok, %{primary: primary, entries: entries}} <- Client.fetch_all(api, config),
          {:ok, id_idx} <- id_index(primary, config) do
       {:ok,
        %{
          sheet_id: primary.sheet_id,
          sheet_name: primary.sheet_name,
          delete_rows: stale_rows(primary, discovered, announce?),
-         new_rows: new_rows(primary, id_idx, discovered)
+         new_rows: new_rows(primary, entries, id_idx, discovered)
        }}
     end
   end
@@ -137,8 +137,9 @@ defmodule Skipper.Writer do
     end
   end
 
-  defp new_rows(primary, id_idx, discovered) do
-    existing = MapSet.new(primary.entries, &TestId.normalize(&1.test_id))
+  defp new_rows(primary, entries, id_idx, discovered) do
+    # entries includes the reference sheets: an id listed there is not appended.
+    existing = MapSet.new(primary.entries ++ entries, &TestId.normalize(&1.test_id))
 
     {rows, _} =
       Enum.reduce(discovered, {[], existing}, fn id, {rows, seen} ->
