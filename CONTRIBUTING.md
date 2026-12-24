@@ -111,6 +111,19 @@ All notable changes are recorded in [CHANGELOG.md](CHANGELOG.md) following the
 
 ---
 
+## Releasing
+
+Maintainers only.
+
+1. Bump `@version` in every `apps/*/mix.exs` and cut the `CHANGELOG.md` entry, through a pull request.
+2. On `main`, tag the merge commit and push the tag: `git tag vX.Y.Z && git push origin vX.Y.Z`. The tag runs the Publish workflow.
+3. Create the GitHub release for the tag: `gh release create vX.Y.Z --verify-tag`.
+4. Hex may **stage** releases published with an API key. Approve `skipper_core` on [hex.pm/dashboard](https://hex.pm/dashboard) first, then the two adapters. The workflow waits about 10 minutes for `skipper_core`; if it gives up, or an adapter is still missing, re-run it (already published packages are skipped):
+   `gh workflow run publish.yml --ref vX.Y.Z`
+5. Check that all three packages show the new version on hex.pm.
+
+---
+
 ## Project structure
 
 ```
